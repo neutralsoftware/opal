@@ -372,8 +372,12 @@ VkDevice createLogicalDevice(const PhysicalDeviceInfo &physicalDeviceInfo) {
         deviceExtensions.push_back(VK_KHR_RAY_QUERY_EXTENSION_NAME);
     }
 #ifdef OPAL_DLSS
-    if (hasDeviceExtension(physicalDeviceInfo.device, VK_KHR_PUSH_DESCRIPTOR_EXTENSION_NAME))
-        deviceExtensions.push_back(VK_KHR_PUSH_DESCRIPTOR_EXTENSION_NAME);
+    for (auto extension : {VK_KHR_PUSH_DESCRIPTOR_EXTENSION_NAME,
+                           VK_NVX_BINARY_IMPORT_EXTENSION_NAME,
+                           VK_NVX_IMAGE_VIEW_HANDLE_EXTENSION_NAME}) {
+        if (hasDeviceExtension(physicalDeviceInfo.device, extension))
+            deviceExtensions.push_back(extension);
+    }
 #endif
     if (hasDeviceExtension(physicalDeviceInfo.device,
                            VK_KHR_PORTABILITY_SUBSET_EXTENSION_NAME)) {
