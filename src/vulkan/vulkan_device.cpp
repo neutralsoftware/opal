@@ -371,6 +371,10 @@ VkDevice createLogicalDevice(const PhysicalDeviceInfo &physicalDeviceInfo) {
             VK_KHR_DEFERRED_HOST_OPERATIONS_EXTENSION_NAME);
         deviceExtensions.push_back(VK_KHR_RAY_QUERY_EXTENSION_NAME);
     }
+#ifdef OPAL_DLSS
+    if (hasDeviceExtension(physicalDeviceInfo.device, VK_KHR_PUSH_DESCRIPTOR_EXTENSION_NAME))
+        deviceExtensions.push_back(VK_KHR_PUSH_DESCRIPTOR_EXTENSION_NAME);
+#endif
     if (hasDeviceExtension(physicalDeviceInfo.device,
                            VK_KHR_PORTABILITY_SUBSET_EXTENSION_NAME)) {
         deviceExtensions.push_back(VK_KHR_PORTABILITY_SUBSET_EXTENSION_NAME);

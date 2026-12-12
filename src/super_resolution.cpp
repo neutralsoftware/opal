@@ -3,6 +3,7 @@
 #include "vulkan/vulkan_state.h"
 #include <array>
 #include <cstdlib>
+#include <cstdio>
 #include <string_view>
 #include <vector>
 #ifdef OPAL_DLSS
@@ -79,9 +80,12 @@ Reconstruction SuperResolution::dispatch(CommandBuffer &commands, const Reconstr
 #ifdef OPAL_DLSS
         if (upscalerPreference() != "fsr2" && gpu.physicalDeviceInfo.properties.vendorID == 0x10de) {
             auto instance = vulkan::contextState(Device::globalInstance->context.get()).instance;
-            state->initialized = NVSDK_NGX_SUCCEED(NVSDK_NGX_VULKAN_Init_with_ProjectID(
+            const auto init = NVSDK_NGX_VULKAN_Init_with_ProjectID(
                 OPAL_NGX_PROJECT_ID, NVSDK_NGX_ENGINE_TYPE_CUSTOM, "1.0", L".",
-                instance, physical, gpu.device, vkGetInstanceProcAddr, vkGetDeviceProcAddr));
+                instance, physical, gpu.device, vkGetInstanceProcAddr, vkGetDeviceProcAddr);
+            state->initialized = NVSDK_NGX_SUCCEED(init);
+            if (!state->initialized)
+                std::fprintf(stderr, "NGX initialization failed (%#x)\n", unsigned(init));
             int supported = 0;
             if (state->initialized && NVSDK_NGX_SUCCEED(NVSDK_NGX_VULKAN_GetCapabilityParameters(&state->params)) &&
                 NVSDK_NGX_SUCCEED(state->params->Get(NVSDK_NGX_Parameter_SuperSampling_Available, &supported)) && supported) {
@@ -97,8 +101,13 @@ Reconstruction SuperResolution::dispatch(CommandBuffer &commands, const Reconstr
                 p.InFeatureCreateFlags = NVSDK_NGX_DLSS_Feature_Flags_IsHDR |
                     NVSDK_NGX_DLSS_Feature_Flags_MVLowRes | NVSDK_NGX_DLSS_Feature_Flags_DepthInverted |
                     NVSDK_NGX_DLSS_Feature_Flags_AutoExposure;
-                if (NVSDK_NGX_FAILED(NGX_VULKAN_CREATE_DLSS_EXT(cmd, 1, 1, &state->dlss, state->params, &p)))
+                const auto result = NGX_VULKAN_CREATE_DLSS_EXT(cmd, 1, 1, &state->dlss, state->params, &p);
+                if (NVSDK_NGX_FAILED(result)) {
+                    std::fprintf(stderr, "DLSS creation failed (%#x)\n", unsigned(result));
                     state->dlss = nullptr;
+                }
+            } else if (state->initialized) {
+                std::fprintf(stderr, "NGX reports DLSS unavailable\n");
             }
         }
 #endif
@@ -123,7 +132,10 @@ Reconstruction SuperResolution::dispatch(CommandBuffer &commands, const Reconstr
         p.InMVScaleX = -float(w);
         p.InMVScaleY = -float(h);
         p.InReset = !state->previousDlss || f.reset;
-        state->previousDlss = NVSDK_NGX_SUCCEED(NGX_VULKAN_EVALUATE_DLSS_EXT(cmd, state->dlss, state->params, &p));
+        const auto evaluated = NGX_VULKAN_EVALUATE_DLSS_EXT(cmd, state->dlss, state->params, &p);
+        state->previousDlss = NVSDK_NGX_SUCCEED(evaluated);
+        if (!state->previousDlss && (create || !p.InReset))
+            std::fprintf(stderr, "DLSS evaluation failed (%#x)\n", unsigned(evaluated));
         if (state->previousDlss) {
 #ifdef OPAL_FSR2
             state->previousFsr = false;
@@ -178,11 +190,6 @@ Reconstruction SuperResolution::dispatch(CommandBuffer &commands, const Reconstr
 }
 #else
 namespace opal {
-static std::string_view upscalerPreference() {
-    const char *value = std::getenv("OPAL_UPSCALER");
-    return value ? value : "auto";
-}
-
 struct SuperResolution::State {};
 bool SuperResolution::available() { return false; }
 Reconstruction SuperResolution::dispatch(CommandBuffer &, const ReconstructionFrame &) {
