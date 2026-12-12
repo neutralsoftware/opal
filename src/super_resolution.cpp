@@ -7,6 +7,7 @@
 #include <nvsdk_ngx_helpers_vk.h>
 #endif
 #ifdef OPAL_FSR2
+#include <ffx_fsr2.h>
 #include <vk/ffx_fsr2_vk.h>
 #endif
 
@@ -131,9 +132,11 @@ Reconstruction SuperResolution::dispatch(CommandBuffer &commands, const Reconstr
             ffxFsr2ContextCreate(&state->fsr, &desc) == FFX_OK;
     }
     if (state->ready) {
+        for (auto *t : {&color, &motion, &depth})
+            vulkan::transitionTexture(cmd, *t, VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL);
         auto resource = [&](auto &t) {
             return ffxGetTextureResourceVK(&state->fsr, t.image, t.imageView,
-                t.width, t.height, t.format, L"Opal", FFX_RESOURCE_STATE_UNORDERED_ACCESS);
+                t.width, t.height, t.format, L"Opal", &t == &out ? FFX_RESOURCE_STATE_UNORDERED_ACCESS : FFX_RESOURCE_STATE_COMPUTE_READ);
         };
         FfxFsr2DispatchDescription p{};
         p.commandList = ffxGetCommandListVK(cmd);
