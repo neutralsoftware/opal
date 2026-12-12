@@ -156,8 +156,8 @@ Reconstruction SuperResolution::dispatch(CommandBuffer &commands, const Reconstr
         p.renderSize = {w, h};
         p.frameTimeDelta = f.milliseconds;
         p.preExposure = 1.f;
-        p.cameraNear = f.nearPlane;
-        p.cameraFar = f.farPlane;
+        p.cameraNear = f.farPlane;
+        p.cameraFar = f.nearPlane;
         p.cameraFovAngleVertical = f.verticalFov;
         p.reset = !state->previousFsr || f.reset;
         state->previousFsr = ffxFsr2ContextDispatch(&state->fsr, &p) == FFX_OK;
