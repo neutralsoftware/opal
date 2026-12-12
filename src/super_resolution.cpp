@@ -2,6 +2,8 @@
 #if defined(OPAL_DLSS) || defined(OPAL_FSR2)
 #include "vulkan/vulkan_state.h"
 #include <array>
+#include <cstdlib>
+#include <string_view>
 #include <vector>
 #ifdef OPAL_DLSS
 #include <nvsdk_ngx_helpers_vk.h>
@@ -12,6 +14,11 @@
 #endif
 
 namespace opal {
+static std::string_view upscalerPreference() {
+    const char *value = std::getenv("OPAL_UPSCALER");
+    return value ? value : "auto";
+}
+
 struct SuperResolution::State {
     VkDevice device{};
     std::array<uint32_t, 4> sizes{};
@@ -41,7 +48,7 @@ struct SuperResolution::State {
 };
 
 bool SuperResolution::available() {
-    if (!Device::globalInstance) return false;
+    if (!Device::globalInstance || upscalerPreference() == "off") return false;
 #ifdef OPAL_FSR2
     return true;
 #else
@@ -70,7 +77,7 @@ Reconstruction SuperResolution::dispatch(CommandBuffer &commands, const Reconstr
         state->device = gpu.device;
         state->sizes = sizes;
 #ifdef OPAL_DLSS
-        if (gpu.physicalDeviceInfo.properties.vendorID == 0x10de) {
+        if (upscalerPreference() != "fsr2" && gpu.physicalDeviceInfo.properties.vendorID == 0x10de) {
             auto instance = vulkan::contextState(Device::globalInstance->context.get()).instance;
             state->initialized = NVSDK_NGX_SUCCEED(NVSDK_NGX_VULKAN_Init_with_ProjectID(
                 OPAL_NGX_PROJECT_ID, NVSDK_NGX_ENGINE_TYPE_CUSTOM, "1.0", L".",
@@ -126,6 +133,7 @@ Reconstruction SuperResolution::dispatch(CommandBuffer &commands, const Reconstr
     }
 #endif
 #ifdef OPAL_FSR2
+    if (upscalerPreference() == "dlss") return Reconstruction::None;
     if (state->scratch.empty()) {
         state->scratch.resize(ffxFsr2GetScratchMemorySizeVK(physical));
         FfxFsr2ContextDescription desc{};
@@ -170,6 +178,11 @@ Reconstruction SuperResolution::dispatch(CommandBuffer &commands, const Reconstr
 }
 #else
 namespace opal {
+static std::string_view upscalerPreference() {
+    const char *value = std::getenv("OPAL_UPSCALER");
+    return value ? value : "auto";
+}
+
 struct SuperResolution::State {};
 bool SuperResolution::available() { return false; }
 Reconstruction SuperResolution::dispatch(CommandBuffer &, const ReconstructionFrame &) {
