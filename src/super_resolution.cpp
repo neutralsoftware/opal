@@ -17,6 +17,7 @@ struct SuperResolution::State {
     std::array<uint32_t, 4> sizes{};
 #ifdef OPAL_DLSS
     bool initialized = false;
+    bool previousDlss = false;
     NVSDK_NGX_Parameter *params{};
     NVSDK_NGX_Handle *dlss{};
 #endif
@@ -24,6 +25,7 @@ struct SuperResolution::State {
     std::vector<uint8_t> scratch;
     FfxFsr2Context fsr{};
     bool ready = false;
+    bool previousFsr = false;
 #endif
     ~State() {
         vkDeviceWaitIdle(device);
@@ -113,9 +115,14 @@ Reconstruction SuperResolution::dispatch(CommandBuffer &commands, const Reconstr
         p.InJitterOffsetY = f.jitterY;
         p.InMVScaleX = -float(w);
         p.InMVScaleY = -float(h);
-        p.InReset = create || f.reset;
-        if (NVSDK_NGX_SUCCEED(NGX_VULKAN_EVALUATE_DLSS_EXT(cmd, state->dlss, state->params, &p)))
+        p.InReset = !state->previousDlss || f.reset;
+        state->previousDlss = NVSDK_NGX_SUCCEED(NGX_VULKAN_EVALUATE_DLSS_EXT(cmd, state->dlss, state->params, &p));
+        if (state->previousDlss) {
+#ifdef OPAL_FSR2
+            state->previousFsr = false;
+#endif
             return Reconstruction::DLSS;
+        }
     }
 #endif
 #ifdef OPAL_FSR2
@@ -152,8 +159,9 @@ Reconstruction SuperResolution::dispatch(CommandBuffer &commands, const Reconstr
         p.cameraNear = f.nearPlane;
         p.cameraFar = f.farPlane;
         p.cameraFovAngleVertical = f.verticalFov;
-        p.reset = create || f.reset;
-        if (ffxFsr2ContextDispatch(&state->fsr, &p) == FFX_OK)
+        p.reset = !state->previousFsr || f.reset;
+        state->previousFsr = ffxFsr2ContextDispatch(&state->fsr, &p) == FFX_OK;
+        if (state->previousFsr)
             return Reconstruction::FSR2;
     }
 #endif
