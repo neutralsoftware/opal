@@ -13,8 +13,8 @@ struct RayDenoiseFrame {
 
 inline void denoiseRays(CommandBuffer &commands, const std::shared_ptr<Pipeline> &pipeline,
                         const RayDenoiseFrame &f, bool nativeTemporal = false) {
-    const std::array steps = f.cinematic ? std::array{0, 1, 2} : std::array{1, 2, 0};
-    const int count = f.cinematic ? 3 : 2;
+    const std::array steps = f.cinematic ? std::array{0, 1, 2} : std::array{1, 2, 4};
+    const int count = int(steps.size());
     for (int pass = nativeTemporal ? 1 : 0; pass < count; ++pass) {
         const bool temporal = steps[pass] == 0;
         const auto &input = pass == 0 ? f.color : f.scratch[pass - 1];

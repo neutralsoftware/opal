@@ -131,12 +131,14 @@ void computeMain(uint3 dispatchThreadID : SV_DispatchThreadID) {
             abs(sampleLuminance - centerLuminance) /
             max(luminanceDeviation, max(sampleLuminance, centerLuminance) *
                                          0.25);
-        if (spatial) luminanceScale = lerp(1.75, 0.55, roughness);
+        if (spatial)
+            luminanceScale = lerp(0.55, 0.12, roughness) * sqrt(float(parameters.stepWidth));
         float edgeWeight = exp(-luminanceDifference * luminanceScale);
         float3 centerChroma = center / max(centerLuminance, 0.05);
         float3 sampleChroma = sampleColor / max(sampleLuminance, 0.05);
-        edgeWeight *= exp(-length(sampleChroma - centerChroma) *
-                          lerp(3.0, 1.0, roughness));
+        if (!spatial)
+            edgeWeight *= exp(-length(sampleChroma - centerChroma) *
+                              lerp(3.0, 1.0, roughness));
         bool sampleSurface = sampleGuide.w > 0.0;
         float normalWeight = centerSurface == sampleSurface ? 1.0 : 0.0;
         float depthWeight = normalWeight;
@@ -175,6 +177,13 @@ void computeMain(uint3 dispatchThreadID : SV_DispatchThreadID) {
     float filterStrength = clamp(max(relativeNoise, samplingNoise) * 1.5,
                                  0.02, 1.0) *
                            lerp(0.08, 1.0, roughness * roughness);
+    if (spatial) {
+        float noise = saturate(max(relativeNoise, samplingNoise) * 2.0);
+        float gloss = lerp(0.6, 1.0, smoothstep(0.02, 0.4, roughness));
+        filterStrength = gloss * lerp(0.7, 1.0, noise);
+        if (parameters.stepWidth > 2)
+            filterStrength *= saturate(noise + 0.15);
+    }
     if (!centerSurface) {
         filterStrength *= 0.25;
     }
