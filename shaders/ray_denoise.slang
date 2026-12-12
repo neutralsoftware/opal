@@ -2,6 +2,7 @@ struct DenoiseParameters {
     int stepWidth;
     float bloomThreshold;
     int historyValid;
+    int spatialOnly;
 };
 
 [[vk::binding(0, 2)]] Texture2D<float4> inputTexture;
@@ -69,9 +70,34 @@ void computeMain(uint3 dispatchThreadID : SV_DispatchThreadID) {
     float temporalMean = max(centerMoments.x, 0.0);
     float historyLength = max(historyTexture.Load(int3(gid, 0)).w, 1.0);
     float standardDeviation = sqrt(max(centerMoments.z, 0.0) / historyLength);
+    bool spatial = parameters.spatialOnly != 0;
+    float objectId = currentGuideTexture.Load(int3(gid, 0)).w;
+    if (spatial) {
+        float sum = 0.0;
+        float sum2 = 0.0;
+        float count = 0.0;
+        for (int k = 1; k < 9; ++k) {
+            int2 q = clamp(int2(gid) + offsets[k] * parameters.stepWidth,
+                           int2(0), int2(width - 1, height - 1));
+            float4 g = currentGuideTexture.Load(int3(q, 0));
+            if (g.w != objectId || abs(g.z - centerGuide.w) > max(0.02, centerGuide.w * 0.05))
+                continue;
+            float l = dot(inputTexture.Load(int3(q, 0)).rgb, float3(0.2126, 0.7152, 0.0722));
+            sum += l;
+            sum2 += l * l;
+            count += 1.0;
+        }
+        temporalMean = centerLuminance;
+        standardDeviation = 0.0;
+        if (count >= 3.0) {
+            temporalMean = sum / count;
+            standardDeviation = sqrt(max(sum2 / count - temporalMean * temporalMean, 0.0));
+        }
+    }
     float deviationFloor = max(temporalMean * 0.05, 0.02);
     float luminanceDeviation = max(standardDeviation, deviationFloor);
     float luminanceMinimum = max(temporalMean - luminanceDeviation * 3.0, 0.0);
+    if (spatial) luminanceMinimum = 0.0;
     float luminanceMaximum = max(temporalMean + luminanceDeviation * 3.0, 1.0);
     float clippedCenterLuminance = clamp(centerLuminance, luminanceMinimum,
                                          luminanceMaximum);
@@ -85,6 +111,8 @@ void computeMain(uint3 dispatchThreadID : SV_DispatchThreadID) {
         int2 samplePosition =
             clamp(int2(gid) + offsets[i] * parameters.stepWidth, int2(0),
                   int2(width - 1, height - 1));
+        if (spatial && currentGuideTexture.Load(int3(samplePosition, 0)).w != objectId)
+            continue;
         float3 sampleColor = inputTexture.Load(int3(uint2(samplePosition), 0)).xyz;
         float4 sampleGuide = guideTexture.Load(int3(uint2(samplePosition), 0));
         float4 sampleAlbedoRoughness =
@@ -103,6 +131,7 @@ void computeMain(uint3 dispatchThreadID : SV_DispatchThreadID) {
             abs(sampleLuminance - centerLuminance) /
             max(luminanceDeviation, max(sampleLuminance, centerLuminance) *
                                          0.25);
+        if (spatial) luminanceScale = lerp(1.75, 0.55, roughness);
         float edgeWeight = exp(-luminanceDifference * luminanceScale);
         float3 centerChroma = center / max(centerLuminance, 0.05);
         float3 sampleChroma = sampleColor / max(sampleLuminance, 0.05);
@@ -131,6 +160,8 @@ void computeMain(uint3 dispatchThreadID : SV_DispatchThreadID) {
                                         centerAlbedoRoughness.xyz) *
                                 8.0);
         }
+        if (spatial)
+            albedoWeight *= exp(-12.0 * abs(sampleAlbedoRoughness.w - centerAlbedoRoughness.w));
         float weight = weights[i] * edgeWeight * normalWeight * depthWeight *
                        albedoWeight;
         filtered += sampleColor * weight;
