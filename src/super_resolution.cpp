@@ -80,9 +80,16 @@ Reconstruction SuperResolution::dispatch(CommandBuffer &commands, const Reconstr
 #ifdef OPAL_DLSS
         if (upscalerPreference() != "fsr2" && gpu.physicalDeviceInfo.properties.vendorID == 0x10de) {
             auto instance = vulkan::contextState(Device::globalInstance->context.get()).instance;
+            NVSDK_NGX_FeatureCommonInfo info{};
+            if (std::getenv("OPAL_NGX_LOG")) {
+                info.LoggingInfo.MinimumLoggingLevel = NVSDK_NGX_LOGGING_LEVEL_VERBOSE;
+                info.LoggingInfo.LoggingCallback = [](const char *message, NVSDK_NGX_Logging_Level, NVSDK_NGX_Feature) {
+                    std::fprintf(stderr, "%s\n", message);
+                };
+            }
             const auto init = NVSDK_NGX_VULKAN_Init_with_ProjectID(
                 OPAL_NGX_PROJECT_ID, NVSDK_NGX_ENGINE_TYPE_CUSTOM, "1.0", L".",
-                instance, physical, gpu.device, vkGetInstanceProcAddr, vkGetDeviceProcAddr);
+                instance, physical, gpu.device, vkGetInstanceProcAddr, vkGetDeviceProcAddr, &info);
             state->initialized = NVSDK_NGX_SUCCEED(init);
             if (!state->initialized)
                 std::fprintf(stderr, "NGX initialization failed (%#x)\n", unsigned(init));
@@ -107,7 +114,10 @@ Reconstruction SuperResolution::dispatch(CommandBuffer &commands, const Reconstr
                     state->dlss = nullptr;
                 }
             } else if (state->initialized) {
-                std::fprintf(stderr, "NGX reports DLSS unavailable\n");
+                int reason = 0;
+                if (state->params)
+                    state->params->Get(NVSDK_NGX_Parameter_SuperSampling_FeatureInitResult, &reason);
+                std::fprintf(stderr, "NGX reports DLSS unavailable (%#x)\n", unsigned(reason));
             }
         }
 #endif
