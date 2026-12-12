@@ -371,6 +371,10 @@ VkDevice createLogicalDevice(const PhysicalDeviceInfo &physicalDeviceInfo) {
             VK_KHR_DEFERRED_HOST_OPERATIONS_EXTENSION_NAME);
         deviceExtensions.push_back(VK_KHR_RAY_QUERY_EXTENSION_NAME);
     }
+#ifdef OPAL_OPTIX
+    if (hasDeviceExtension(physicalDeviceInfo.device, "VK_KHR_external_memory_win32"))
+        deviceExtensions.push_back("VK_KHR_external_memory_win32");
+#endif
 #ifdef OPAL_DLSS
     for (auto extension : {VK_KHR_PUSH_DESCRIPTOR_EXTENSION_NAME,
                            VK_NVX_BINARY_IMPORT_EXTENSION_NAME,

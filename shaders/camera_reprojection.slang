@@ -21,5 +21,5 @@ void computeMain(uint3 id : SV_DispatchThreadID) {
     float4 previous = mul(camera.currentToPrevious, clip);
     float2 previousUv = previous.xy / max(previous.w, 1e-6) * float2(0.5, -0.5) + 0.5;
     invertedDepth[id.xy] = saturate(1.0 - depth);
-    motion[id.xy] = float4(previous.w > 0.0 ? uv - previousUv : float2(0.0), 0.0, 1.0);
+    motion[id.xy] = float4(previous.w > 0.0 ? (uv - previousUv) * float2(w, h) : float2(0.0), 0.0, 1.0);
 }

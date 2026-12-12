@@ -34,7 +34,7 @@ void computeMain(uint3 dispatchThreadID : SV_DispatchThreadID) {
     float3 center = inputTexture.Load(int3(gid, 0)).xyz;
     if (parameters.stepWidth == 0) {
         float4 motion = motionTexture.Load(int3(gid, 0));
-        float2 previous = float2(gid) + 0.5 - motion.xy * float2(width, height);
+        float2 previous = float2(gid) + 0.5 - motion.xy;
         float4 guide = currentGuideTexture.Load(int3(gid, 0));
         if (parameters.historyValid != 0 && motion.w > 0.0 && guide.z > 0.0 &&
             all(previous >= 0.0) && all(previous < float2(width, height))) {
@@ -54,7 +54,7 @@ void computeMain(uint3 dispatchThreadID : SV_DispatchThreadID) {
                 float3 radius = 1.5 * sqrt(max(square / 9.0 - mean * mean, 0.0)) + 0.001;
                 float3 old = clamp(historyTexture.Load(coord).rgb, mean - radius, mean + radius);
                 float samples = max(momentsTexture.Load(int3(gid, 0)).w, 1.0);
-                float confidence = exp(-12.0 * length(motion.xy));
+                float confidence = exp(-12.0 * length(motion.xy / float2(width, height)));
                 center = lerp(center, old, 0.85 * confidence * rsqrt(samples));
             }
         }

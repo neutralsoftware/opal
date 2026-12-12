@@ -139,8 +139,8 @@ Reconstruction SuperResolution::dispatch(CommandBuffer &commands, const Reconstr
         p.InRenderSubrectDimensions = {w, h};
         p.InJitterOffsetX = f.jitterX;
         p.InJitterOffsetY = f.jitterY;
-        p.InMVScaleX = -float(w);
-        p.InMVScaleY = -float(h);
+        p.InMVScaleX = -1.f;
+        p.InMVScaleY = -1.f;
         p.InReset = !state->previousDlss || f.reset;
         const auto evaluated = NGX_VULKAN_EVALUATE_DLSS_EXT(cmd, state->dlss, state->params, &p);
         state->previousDlss = NVSDK_NGX_SUCCEED(evaluated);
@@ -181,7 +181,7 @@ Reconstruction SuperResolution::dispatch(CommandBuffer &commands, const Reconstr
         p.depth = resource(depth);
         p.motionVectors = resource(motion);
         p.output = resource(out);
-        p.motionVectorScale = {-float(w), -float(h)};
+        p.motionVectorScale = {-1.f, -1.f};
         p.jitterOffset = {f.jitterX, f.jitterY};
         p.renderSize = {w, h};
         p.frameTimeDelta = f.milliseconds;
