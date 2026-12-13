@@ -8,6 +8,9 @@
 #include <vector>
 #ifdef OPAL_DLSS
 #include <nvsdk_ngx_helpers_vk.h>
+#include <nvsdk_ngx_helpers_dlssd_vk.h>
+#include <nvsdk_ngx_helpers_dlssg_vk.h>
+#include <cstring>
 #endif
 #ifdef OPAL_FSR2
 #include <ffx_fsr2.h>
@@ -27,7 +30,10 @@ struct SuperResolution::State {
     bool initialized = false;
     bool previousDlss = false;
     NVSDK_NGX_Parameter *params{};
-    NVSDK_NGX_Handle *dlss{};
+    NVSDK_NGX_Handle *dlss{}, *rr{}, *fg{};
+    NVSDK_NGX_Parameter *rp{}, *gp{};
+    bool hadRay = false, hadFrame = false;
+    unsigned options = 0;
 #endif
 #ifdef OPAL_FSR2
     std::vector<uint8_t> scratch;
@@ -38,6 +44,10 @@ struct SuperResolution::State {
     ~State() {
         vkDeviceWaitIdle(device);
 #ifdef OPAL_DLSS
+        if (fg) NVSDK_NGX_VULKAN_ReleaseFeature(fg);
+        if (rr) NVSDK_NGX_VULKAN_ReleaseFeature(rr);
+        if (gp) NVSDK_NGX_VULKAN_DestroyParameters(gp);
+        if (rp) NVSDK_NGX_VULKAN_DestroyParameters(rp);
         if (dlss) NVSDK_NGX_VULKAN_ReleaseFeature(dlss);
         if (params) NVSDK_NGX_VULKAN_DestroyParameters(params);
         if (initialized) NVSDK_NGX_VULKAN_Shutdown1(device);
@@ -58,6 +68,12 @@ bool SuperResolution::available() {
 }
 
 Reconstruction SuperResolution::dispatch(CommandBuffer &commands, const ReconstructionFrame &f) {
+    rayActive = generated = false;
+#ifdef OPAL_DLSS
+    unsigned options = unsigned(f.allowDLSS) | (f.diffuse && f.specular && f.normalRoughness ? 2u : 0u) |
+                       (f.interpolated ? 4u : 0u);
+    if (state && state->options != options) state.reset();
+#endif
     if (!available() || !f.color || !f.motion || !f.depth || !f.output)
         return Reconstruction::None;
     auto &gpu = vulkan::deviceState(Device::globalInstance);
@@ -78,7 +94,8 @@ Reconstruction SuperResolution::dispatch(CommandBuffer &commands, const Reconstr
         state->device = gpu.device;
         state->sizes = sizes;
 #ifdef OPAL_DLSS
-        if (upscalerPreference() != "fsr2" && gpu.physicalDeviceInfo.properties.vendorID == 0x10de) {
+        state->options = options;
+        if (f.allowDLSS && upscalerPreference() != "fsr2" && gpu.physicalDeviceInfo.properties.vendorID == 0x10de) {
             auto instance = vulkan::contextState(Device::globalInstance->context.get()).instance;
             NVSDK_NGX_FeatureCommonInfo info{};
             if (std::getenv("OPAL_NGX_LOG")) {
@@ -108,6 +125,36 @@ Reconstruction SuperResolution::dispatch(CommandBuffer &commands, const Reconstr
                 p.InFeatureCreateFlags = NVSDK_NGX_DLSS_Feature_Flags_IsHDR |
                     NVSDK_NGX_DLSS_Feature_Flags_MVLowRes | NVSDK_NGX_DLSS_Feature_Flags_DepthInverted |
                     NVSDK_NGX_DLSS_Feature_Flags_AutoExposure;
+                int support = 0;
+                if ((options & 2) && NVSDK_NGX_SUCCEED(state->params->Get(
+                        NVSDK_NGX_Parameter_SuperSamplingDenoising_Available, &support)) && support &&
+                        NVSDK_NGX_SUCCEED(NVSDK_NGX_VULKAN_AllocateParameters(&state->rp))) {
+                    NVSDK_NGX_DLSSD_Create_Params r{};
+                    r.InWidth = w;
+                    r.InHeight = h;
+                    r.InTargetWidth = out.width;
+                    r.InTargetHeight = out.height;
+                    r.InFeatureCreateFlags = p.InFeatureCreateFlags;
+                    r.InPerfQualityValue = p.Feature.InPerfQualityValue;
+                    r.InDenoiseMode = NVSDK_NGX_DLSS_Denoise_Mode_DLUnified;
+                    r.InRoughnessMode = NVSDK_NGX_DLSS_Roughness_Mode_Packed;
+                    r.InUseHWDepth = NVSDK_NGX_DLSS_Depth_Type_HW;
+                    auto rc = NGX_VULKAN_CREATE_DLSSD_EXT1(gpu.device, cmd, 1, 1, &state->rr, state->rp, &r);
+                    if (NVSDK_NGX_FAILED(rc)) std::fprintf(stderr, "DLSSD creation failed %#x\n", unsigned(rc));
+                }
+                support = 0;
+                if (f.interpolated && NVSDK_NGX_SUCCEED(state->params->Get(
+                        NVSDK_NGX_Parameter_FrameGeneration_Available, &support)) && support &&
+                        NVSDK_NGX_SUCCEED(NVSDK_NGX_VULKAN_AllocateParameters(&state->gp))) {
+                    NVSDK_NGX_DLSSG_Create_Params g{};
+                    g.Width = out.width;
+                    g.Height = out.height;
+                    g.RenderWidth = w;
+                    g.RenderHeight = h;
+                    g.NativeBackbufferFormat = unsigned(out.format);
+                    auto rc = NGX_VK_CREATE_DLSSG(cmd, 1, 1, &state->fg, state->gp, &g);
+                    if (NVSDK_NGX_FAILED(rc)) std::fprintf(stderr, "DLSSG creation failed %#x\n", unsigned(rc));
+                }
                 const auto result = NGX_VULKAN_CREATE_DLSS_EXT(cmd, 1, 1, &state->dlss, state->params, &p);
                 if (NVSDK_NGX_FAILED(result)) {
                     std::fprintf(stderr, "DLSS creation failed (%#x)\n", unsigned(result));
@@ -142,7 +189,38 @@ Reconstruction SuperResolution::dispatch(CommandBuffer &commands, const Reconstr
         p.InMVScaleX = -1.f;
         p.InMVScaleY = -1.f;
         p.InReset = !state->previousDlss || f.reset;
-        const auto evaluated = NGX_VULKAN_EVALUATE_DLSS_EXT(cmd, state->dlss, state->params, &p);
+        if (state->rr) {
+            auto guide = [&](Texture *t) {
+                auto &tex = vulkan::textureState(t);
+                vulkan::transitionTexture(cmd, tex, VK_IMAGE_LAYOUT_GENERAL);
+                return resource(tex);
+            };
+            auto diffuse = guide(f.diffuse), specular = guide(f.specular), normals = guide(f.normalRoughness);
+            auto view = f.view, proj = f.projection;
+            NVSDK_NGX_VK_DLSSD_Eval_Params r{};
+            r.pInColor = &c;
+            r.pInOutput = &o;
+            r.pInDepth = &d;
+            r.pInMotionVectors = &m;
+            r.pInNormals = &normals;
+            r.pInDiffuseAlbedo = &diffuse;
+            r.pInSpecularAlbedo = &specular;
+            r.pInWorldToViewMatrix = &view[0][0];
+            r.pInViewToClipMatrix = &proj[0][0];
+            r.InRenderSubrectDimensions = {w, h};
+            r.InReset = !state->hadRay || f.reset;
+            r.InMVScaleX = r.InMVScaleY = -1.f;
+            r.InJitterOffsetX = f.jitterX;
+            r.InJitterOffsetY = f.jitterY;
+            r.InPreExposure = r.InExposureScale = 1.f;
+            r.InFrameTimeDeltaInMsec = f.milliseconds;
+            auto rc = NGX_VULKAN_EVALUATE_DLSSD_EXT(cmd, state->rr, state->rp, &r);
+            rayActive = NVSDK_NGX_SUCCEED(rc);
+            if (!rayActive && create) std::fprintf(stderr, "DLSSD evaluation failed %#x\n", unsigned(rc));
+        }
+        p.InReset |= state->hadRay;
+        state->hadRay = rayActive;
+        const auto evaluated = rayActive ? NVSDK_NGX_Result_Success : NGX_VULKAN_EVALUATE_DLSS_EXT(cmd, state->dlss, state->params, &p);
         state->previousDlss = NVSDK_NGX_SUCCEED(evaluated);
         if (!state->previousDlss && (create || !p.InReset))
             std::fprintf(stderr, "DLSS evaluation failed (%#x)\n", unsigned(evaluated));
@@ -150,6 +228,48 @@ Reconstruction SuperResolution::dispatch(CommandBuffer &commands, const Reconstr
 #ifdef OPAL_FSR2
             state->previousFsr = false;
 #endif
+            if (state->fg && f.interpolated) {
+                commands.computeBarrier();
+                auto &target = vulkan::textureState(f.interpolated);
+                vulkan::transitionTexture(cmd, target, VK_IMAGE_LAYOUT_GENERAL);
+                auto inter = resource(target, true);
+                NVSDK_NGX_VK_DLSSG_Eval_Params g{};
+                g.pBackbuffer = &o;
+                g.pDepth = &d;
+                g.pMVecs = &m;
+                g.pOutputInterpFrame = &inter;
+                NVSDK_NGX_DLSSG_Opt_Eval_Params opt{};
+                opt.reset = f.reset || !state->hadFrame;
+                opt.colorBuffersHDR = opt.depthInverted = opt.cameraMotionIncluded = true;
+                opt.cameraNear = f.nearPlane;
+                opt.cameraFar = f.farPlane;
+                opt.cameraFOV = f.verticalFov;
+                opt.cameraAspectRatio = float(w) / h;
+                opt.mvecScale[0] = -1.f / w;
+                opt.mvecScale[1] = -1.f / h;
+                opt.jitterOffset[0] = f.jitterX;
+                opt.jitterOffset[1] = f.jitterY;
+                opt.depthSubrectSize = opt.mvecsSubrectSize = {w,h};
+                opt.backbufferSubrectSize = opt.outputInterpSubrectSize = {out.width,out.height};
+                auto camera = glm::inverse(f.view);
+                auto toPrev = f.previousViewProjection * glm::inverse(f.projection * f.view);
+                auto matrix = [](auto &dst, const glm::mat4 &src) { std::memcpy(dst, &src[0][0], 64); };
+                matrix(opt.cameraViewToClip, f.projection);
+                matrix(opt.clipToCameraView, glm::inverse(f.projection));
+                matrix(opt.clipToLensClip, glm::mat4(1.f));
+                matrix(opt.clipToPrevClip, toPrev);
+                matrix(opt.prevClipToClip, glm::inverse(toPrev));
+                for (int i = 0; i < 3; ++i) {
+                    opt.cameraPos[i] = camera[3][i];
+                    opt.cameraRight[i] = camera[0][i];
+                    opt.cameraUp[i] = camera[1][i];
+                    opt.cameraFwd[i] = -camera[2][i];
+                }
+                auto rc = NGX_VK_EVALUATE_DLSSG(cmd, state->fg, state->gp, &g, &opt);
+                state->hadFrame = NVSDK_NGX_SUCCEED(rc);
+                generated = state->hadFrame && !opt.reset;
+                if (!state->hadFrame && create) std::fprintf(stderr, "DLSSG evaluation failed %#x\n", unsigned(rc));
+            }
             return Reconstruction::DLSS;
         }
     }
