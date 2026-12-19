@@ -675,8 +675,32 @@ void createBuffer(DeviceState &deviceState, VkDeviceSize size,
             findMemoryType(deviceState.physicalDeviceInfo.device,
                            memoryRequirements.memoryTypeBits, properties)};
 
-    VkResult result =
-        vkAllocateMemory(deviceState.device, &allocationInfo, nullptr, &memory);
+    VkResult result = VK_ERROR_OUT_OF_DEVICE_MEMORY;
+    const bool hostVisible = (properties & VK_MEMORY_PROPERTY_HOST_VISIBLE_BIT) != 0;
+    const bool deviceRead = (usage & (VK_BUFFER_USAGE_VERTEX_BUFFER_BIT | VK_BUFFER_USAGE_INDEX_BUFFER_BIT |
+                                      VK_BUFFER_USAGE_STORAGE_BUFFER_BIT | VK_BUFFER_USAGE_UNIFORM_BUFFER_BIT)) != 0;
+    const bool readback = (usage & VK_BUFFER_USAGE_TRANSFER_DST_BIT) != 0 &&
+                          (usage & (VK_BUFFER_USAGE_VERTEX_BUFFER_BIT | VK_BUFFER_USAGE_INDEX_BUFFER_BIT)) == 0;
+    if (hostVisible && deviceRead && !readback &&
+        (properties & VK_MEMORY_PROPERTY_DEVICE_LOCAL_BIT) == 0) {
+        VkPhysicalDeviceMemoryProperties available{};
+        vkGetPhysicalDeviceMemoryProperties(deviceState.physicalDeviceInfo.device, &available);
+        const auto wanted = properties | VK_MEMORY_PROPERTY_DEVICE_LOCAL_BIT;
+        for (uint32_t i = 0; i < available.memoryTypeCount; ++i) {
+            if ((memoryRequirements.memoryTypeBits & (1u << i)) == 0 ||
+                (available.memoryTypes[i].propertyFlags & wanted) != wanted)
+                continue;
+            const auto heap = available.memoryHeaps[available.memoryTypes[i].heapIndex].size;
+            if (heap < (VkDeviceSize(1) << 30))
+                break;
+            VkMemoryAllocateInfo preferred = allocationInfo;
+            preferred.memoryTypeIndex = i;
+            result = vkAllocateMemory(deviceState.device, &preferred, nullptr, &memory);
+            break;
+        }
+    }
+    if (result != VK_SUCCESS)
+        result = vkAllocateMemory(deviceState.device, &allocationInfo, nullptr, &memory);
 
     if (result != VK_SUCCESS) {
         vkDestroyBuffer(deviceState.device, buffer, nullptr);

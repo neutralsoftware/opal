@@ -85,7 +85,7 @@ Reconstruction SuperResolution::dispatch(CommandBuffer &commands, const Reconstr
     auto &out = vulkan::textureState(f.output);
     const auto w = color.width, h = color.height;
     const std::array sizes{w, h, out.width, out.height};
-    if (!w || !h || w >= out.width || h >= out.height ||
+    if (!w || !h || w > out.width || h > out.height ||
         depth.width != w || motion.width != w || depth.height != h || motion.height != h ||
         !(out.usage & VK_IMAGE_USAGE_STORAGE_BIT)) return Reconstruction::None;
     const bool create = !state || sizes != state->sizes;
@@ -121,7 +121,8 @@ Reconstruction SuperResolution::dispatch(CommandBuffer &commands, const Reconstr
                 float scale = float(w) / out.width;
                 p.Feature.InPerfQualityValue = scale < .42f ? NVSDK_NGX_PerfQuality_Value_UltraPerformance :
                     scale < .55f ? NVSDK_NGX_PerfQuality_Value_MaxPerf :
-                    scale < .63f ? NVSDK_NGX_PerfQuality_Value_Balanced : NVSDK_NGX_PerfQuality_Value_MaxQuality;
+                    scale < .63f ? NVSDK_NGX_PerfQuality_Value_Balanced :
+                    scale < .99f ? NVSDK_NGX_PerfQuality_Value_MaxQuality : NVSDK_NGX_PerfQuality_Value_DLAA;
                 p.InFeatureCreateFlags = NVSDK_NGX_DLSS_Feature_Flags_IsHDR |
                     NVSDK_NGX_DLSS_Feature_Flags_MVLowRes | NVSDK_NGX_DLSS_Feature_Flags_DepthInverted |
                     NVSDK_NGX_DLSS_Feature_Flags_AutoExposure;
