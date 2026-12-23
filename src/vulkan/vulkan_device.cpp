@@ -62,11 +62,17 @@ PhysicalDeviceInfo pickPhysicalDevice(VkInstance instance,
         features12.sType =
             VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_VULKAN_1_2_FEATURES;
 
+#ifdef VK_KHR_portability_subset
         VkPhysicalDevicePortabilitySubsetFeaturesKHR portabilityFeatures{};
         portabilityFeatures.sType =
             VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_PORTABILITY_SUBSET_FEATURES_KHR;
         const bool hasPortabilitySubset = hasDeviceExtension(
             device, VK_KHR_PORTABILITY_SUBSET_EXTENSION_NAME);
+        void *portabilityChain = &portabilityFeatures;
+#else
+        const bool hasPortabilitySubset = false;
+        void *portabilityChain = nullptr;
+#endif
 
         VkPhysicalDeviceVertexAttributeDivisorFeaturesEXT divisorFeatures{};
         divisorFeatures.sType =
@@ -90,19 +96,21 @@ PhysicalDeviceInfo pickPhysicalDevice(VkInstance instance,
         features12.pNext = &features13;
         features13.pNext =
             hasRayTracing          ? static_cast<void *>(&accelerationFeatures)
-            : hasPortabilitySubset ? static_cast<void *>(&portabilityFeatures)
+            : hasPortabilitySubset ? portabilityChain
             : hasVertexAttributeDivisor ? static_cast<void *>(&divisorFeatures)
                                         : nullptr;
         if (hasRayTracing) {
             rayQueryFeatures.pNext =
-                hasPortabilitySubset ? static_cast<void *>(&portabilityFeatures)
+                hasPortabilitySubset ? portabilityChain
                 : hasVertexAttributeDivisor
                     ? static_cast<void *>(&divisorFeatures)
                     : nullptr;
         }
+#ifdef VK_KHR_portability_subset
         if (hasPortabilitySubset && hasVertexAttributeDivisor) {
             portabilityFeatures.pNext = &divisorFeatures;
         }
+#endif
 
         VkPhysicalDeviceFeatures2 features{};
         features.sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_FEATURES_2;
@@ -168,8 +176,10 @@ PhysicalDeviceInfo pickPhysicalDevice(VkInstance instance,
         info.features12.pNext = nullptr;
         info.features13 = features13;
         info.features13.pNext = nullptr;
+#ifdef VK_KHR_portability_subset
         info.portabilityFeatures = portabilityFeatures;
         info.portabilityFeatures.pNext = nullptr;
+#endif
         info.hasPortabilitySubset = hasPortabilitySubset;
         info.divisorFeatures = divisorFeatures;
         info.divisorFeatures.pNext = nullptr;
@@ -383,10 +393,12 @@ VkDevice createLogicalDevice(const PhysicalDeviceInfo &physicalDeviceInfo) {
             deviceExtensions.push_back(extension);
     }
 #endif
+#ifdef VK_KHR_portability_subset
     if (hasDeviceExtension(physicalDeviceInfo.device,
                            VK_KHR_PORTABILITY_SUBSET_EXTENSION_NAME)) {
         deviceExtensions.push_back(VK_KHR_PORTABILITY_SUBSET_EXTENSION_NAME);
     }
+#endif
     if (physicalDeviceInfo.hasVertexAttributeDivisor) {
         deviceExtensions.push_back(
             VK_EXT_VERTEX_ATTRIBUTE_DIVISOR_EXTENSION_NAME);
@@ -420,6 +432,7 @@ VkDevice createLogicalDevice(const PhysicalDeviceInfo &physicalDeviceInfo) {
         rayTracingFeatures.pNext = &rayQueryFeatures;
         features13.pNext = &accelerationFeatures;
     }
+#ifdef VK_KHR_portability_subset
     VkPhysicalDevicePortabilitySubsetFeaturesKHR portabilityFeatures{};
     portabilityFeatures.sType =
         VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_PORTABILITY_SUBSET_FEATURES_KHR;
@@ -457,6 +470,10 @@ VkDevice createLogicalDevice(const PhysicalDeviceInfo &physicalDeviceInfo) {
             physicalDeviceInfo.portabilityFeatures
                 .vertexAttributeAccessBeyondStride;
     }
+    void *portabilityChain = &portabilityFeatures;
+#else
+    void *portabilityChain = nullptr;
+#endif
 
     VkPhysicalDeviceVertexAttributeDivisorFeaturesEXT divisorFeatures{};
     divisorFeatures.sType =
@@ -466,7 +483,7 @@ VkDevice createLogicalDevice(const PhysicalDeviceInfo &physicalDeviceInfo) {
     }
 
     void *optionalFeatures = physicalDeviceInfo.hasPortabilitySubset
-                                 ? static_cast<void *>(&portabilityFeatures)
+                                 ? portabilityChain
                              : physicalDeviceInfo.hasVertexAttributeDivisor
                                  ? static_cast<void *>(&divisorFeatures)
                                  : nullptr;
@@ -475,10 +492,12 @@ VkDevice createLogicalDevice(const PhysicalDeviceInfo &physicalDeviceInfo) {
     } else {
         features13.pNext = optionalFeatures;
     }
+#ifdef VK_KHR_portability_subset
     if (physicalDeviceInfo.hasPortabilitySubset &&
         physicalDeviceInfo.hasVertexAttributeDivisor) {
         portabilityFeatures.pNext = &divisorFeatures;
     }
+#endif
 
     VkPhysicalDeviceFeatures2 features2{};
     features2.sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_FEATURES_2;

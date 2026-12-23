@@ -938,12 +938,14 @@ void Pipeline::build() {
             VK_STRUCTURE_TYPE_PIPELINE_INPUT_ASSEMBLY_STATE_CREATE_INFO;
         state.inputAssembly.topology =
             vulkan::primitiveStyleToVk(primitiveStyle);
+#ifdef VK_KHR_portability_subset
         if (primitiveStyle == PrimitiveStyle::TriangleFan &&
             device.physicalDeviceInfo.hasPortabilitySubset &&
             !device.physicalDeviceInfo.portabilityFeatures.triangleFans) {
             throw std::runtime_error(
                 "Selected Vulkan device does not support triangle fans");
         }
+#endif
         state.inputAssembly.primitiveRestartEnable = VK_FALSE;
 
         state.dynamicStates = {VK_DYNAMIC_STATE_VIEWPORT,

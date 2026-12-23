@@ -91,7 +91,9 @@ struct PhysicalDeviceInfo {
     VkPhysicalDeviceFeatures2 features{};
     VkPhysicalDeviceVulkan12Features features12{};
     VkPhysicalDeviceVulkan13Features features13{};
+#ifdef VK_KHR_portability_subset
     VkPhysicalDevicePortabilitySubsetFeaturesKHR portabilityFeatures{};
+#endif
     VkPhysicalDeviceVertexAttributeDivisorFeaturesEXT divisorFeatures{};
     VkPhysicalDeviceAccelerationStructureFeaturesKHR
         accelerationStructureFeatures{};
