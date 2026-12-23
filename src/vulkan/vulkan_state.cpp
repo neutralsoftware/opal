@@ -20,6 +20,7 @@
 #include <vulkan/vk_platform.h>
 #include <vulkan/vulkan_core.h>
 #include <cstring>
+#include <type_traits>
 
 namespace opal::vulkan {
 
@@ -92,27 +93,51 @@ CommandBufferState &commandBufferState(CommandBuffer *commandBuffer) {
 }
 
 FramebufferState &framebufferState(Framebuffer *framebuffer) {
-    return framebufferStatesStorage()[framebuffer];
+    auto [iterator, inserted] = framebufferStatesStorage().try_emplace(framebuffer);
+    if (inserted && Device::globalInstance != nullptr) {
+        iterator->second.ownerDevice = deviceState(Device::globalInstance).device;
+    }
+    return iterator->second;
 }
 
 TextureState &textureState(Texture *texture) {
-    return textureStatesStorage()[texture];
+    auto [iterator, inserted] = textureStatesStorage().try_emplace(texture);
+    if (inserted && Device::globalInstance != nullptr) {
+        iterator->second.ownerDevice = deviceState(Device::globalInstance).device;
+    }
+    return iterator->second;
 }
 
 ShaderState &shaderState(Shader *shader) {
-    return shaderStatesStorage()[shader];
+    auto [iterator, inserted] = shaderStatesStorage().try_emplace(shader);
+    if (inserted && Device::globalInstance != nullptr) {
+        iterator->second.ownerDevice = deviceState(Device::globalInstance).device;
+    }
+    return iterator->second;
 }
 
 ProgramState &programState(ShaderProgram *program) {
-    return programStatesStorage()[program];
+    auto [iterator, inserted] = programStatesStorage().try_emplace(program);
+    if (inserted && Device::globalInstance != nullptr) {
+        iterator->second.ownerDevice = deviceState(Device::globalInstance).device;
+    }
+    return iterator->second;
 }
 
 PipelineState &pipelineState(Pipeline *pipeline) {
-    return pipelineStatesStorage()[pipeline];
+    auto [iterator, inserted] = pipelineStatesStorage().try_emplace(pipeline);
+    if (inserted && Device::globalInstance != nullptr) {
+        iterator->second.ownerDevice = deviceState(Device::globalInstance).device;
+    }
+    return iterator->second;
 }
 
 BufferState &bufferState(Buffer *buffer) {
-    return bufferStatesStorage()[buffer];
+    auto [iterator, inserted] = bufferStatesStorage().try_emplace(buffer);
+    if (inserted && Device::globalInstance != nullptr) {
+        iterator->second.ownerDevice = deviceState(Device::globalInstance).device;
+    }
+    return iterator->second;
 }
 
 uint32_t registerTextureHandle(const std::shared_ptr<Texture> &texture) {
@@ -229,100 +254,34 @@ void releaseDeviceState(Device *device) {
     if (state.device != VK_NULL_HANDLE) {
         vkDeviceWaitIdle(state.device);
 
-        for (auto &[commandBuffer, commandState] : commandStatesStorage()) {
-            commandState.retainedResources.clear();
+        std::vector<CommandBuffer *> commands;
+        for (const auto &[commandBuffer, commandState] : commandStatesStorage()) {
+            if (commandState.device == state.device) {
+                commands.push_back(commandBuffer);
+            }
+        }
+        for (auto *command : commands) {
+            releaseCommandBufferState(command);
         }
 
-        for (auto &[pipeline, pipelineState] : pipelineStatesStorage()) {
-            for (auto &[signature, handle] : pipelineState.graphicsPipelines) {
-                if (handle != VK_NULL_HANDLE) {
-                    vkDestroyPipeline(state.device, handle, nullptr);
+        auto releaseOwned = [&](auto &resources, auto release) {
+            using Key = typename std::decay_t<decltype(resources)>::key_type;
+            std::vector<Key> owned;
+            for (const auto &[resource, resourceState] : resources) {
+                if (resourceState.ownerDevice == state.device) {
+                    owned.push_back(resource);
                 }
             }
-            if (pipelineState.computePipeline != VK_NULL_HANDLE) {
-                vkDestroyPipeline(state.device, pipelineState.computePipeline,
-                                  nullptr);
+            for (auto resource : owned) {
+                release(resource);
             }
-            if (pipelineState.descriptorPool != VK_NULL_HANDLE) {
-                vkDestroyDescriptorPool(state.device,
-                                        pipelineState.descriptorPool, nullptr);
-            }
-        }
-        pipelineStatesStorage().clear();
-
-        for (auto &[program, programState] : programStatesStorage()) {
-            if (programState.pipelineLayout != VK_NULL_HANDLE) {
-                vkDestroyPipelineLayout(state.device,
-                                        programState.pipelineLayout, nullptr);
-            }
-            for (VkDescriptorSetLayout layout :
-                 programState.descriptorSetLayouts) {
-                if (layout != VK_NULL_HANDLE) {
-                    vkDestroyDescriptorSetLayout(state.device, layout, nullptr);
-                }
-            }
-        }
-        programStatesStorage().clear();
-
-        for (auto &[shader, shaderState] : shaderStatesStorage()) {
-            if (shaderState.shaderModule != VK_NULL_HANDLE) {
-                vkDestroyShaderModule(state.device, shaderState.shaderModule,
-                                      nullptr);
-            }
-        }
-        shaderStatesStorage().clear();
-
-        for (auto &[texture, textureState] : textureStatesStorage()) {
-            if (textureState.imageView != VK_NULL_HANDLE) {
-                vkDestroyImageView(state.device, textureState.imageView,
-                                   nullptr);
-            }
-            if (textureState.sampler != VK_NULL_HANDLE) {
-                vkDestroySampler(state.device, textureState.sampler, nullptr);
-            }
-            if (textureState.image != VK_NULL_HANDLE &&
-                textureState.ownsImage) {
-                vkDestroyImage(state.device, textureState.image, nullptr);
-            }
-            if (textureState.memory != VK_NULL_HANDLE &&
-                textureState.ownsImage) {
-                vkFreeMemory(state.device, textureState.memory, nullptr);
-            }
-        }
-        textureStatesStorage().clear();
-        textureHandlesStorage().clear();
-
-        for (auto &[buffer, bufferState] : bufferStatesStorage()) {
-            if (bufferState.mapped != nullptr) {
-                vkUnmapMemory(state.device, bufferState.memory);
-            }
-            if (bufferState.buffer != VK_NULL_HANDLE) {
-                vkDestroyBuffer(state.device, bufferState.buffer, nullptr);
-            }
-            if (bufferState.memory != VK_NULL_HANDLE) {
-                vkFreeMemory(state.device, bufferState.memory, nullptr);
-            }
-        }
-        bufferStatesStorage().clear();
-
-        for (auto &[commandBuffer, commandState] : commandStatesStorage()) {
-            destroyTransientResources(commandState);
-            if (commandState.imageAvailableSemaphore != VK_NULL_HANDLE) {
-                vkDestroySemaphore(state.device,
-                                   commandState.imageAvailableSemaphore,
-                                   nullptr);
-            }
-            if (commandState.inFlightFence != VK_NULL_HANDLE) {
-                vkDestroyFence(state.device, commandState.inFlightFence,
-                               nullptr);
-            }
-            if (commandState.commandBuffer != VK_NULL_HANDLE &&
-                commandState.commandPool != VK_NULL_HANDLE) {
-                vkFreeCommandBuffers(state.device, commandState.commandPool, 1,
-                                     &commandState.commandBuffer);
-            }
-        }
-        commandStatesStorage().clear();
+        };
+        releaseOwned(pipelineStatesStorage(), releasePipelineState);
+        releaseOwned(programStatesStorage(), releaseProgramState);
+        releaseOwned(shaderStatesStorage(), releaseShaderState);
+        releaseOwned(framebufferStatesStorage(), releaseFramebufferState);
+        releaseOwned(textureStatesStorage(), releaseTextureState);
+        releaseOwned(bufferStatesStorage(), releaseBufferState);
 
         if (device->context != nullptr) {
             destroySwapchain(contextState(device->context.get()), state);
@@ -388,11 +347,8 @@ void releaseTextureState(Texture *texture) {
     if (iterator == states.end()) {
         return;
     }
-    VkDevice device = VK_NULL_HANDLE;
-    if (Device::globalInstance != nullptr) {
-        device = deviceState(Device::globalInstance).device;
-    }
     auto &state = iterator->second;
+    const VkDevice device = state.ownerDevice;
     if (state.handle != 0) {
         textureHandlesStorage().erase(state.handle);
     }
@@ -417,15 +373,12 @@ void releaseShaderState(Shader *shader) {
     if (shader == nullptr) {
         return;
     }
-    VkDevice device = VK_NULL_HANDLE;
-    if (Device::globalInstance != nullptr) {
-        device = deviceState(Device::globalInstance).device;
-    }
     auto &states = shaderStatesStorage();
     auto iterator = states.find(shader);
     if (iterator == states.end()) {
         return;
     }
+    const VkDevice device = iterator->second.ownerDevice;
     if (device != VK_NULL_HANDLE &&
         iterator->second.shaderModule != VK_NULL_HANDLE) {
         vkDestroyShaderModule(device, iterator->second.shaderModule, nullptr);
@@ -437,16 +390,13 @@ void releaseProgramState(ShaderProgram *program) {
     if (program == nullptr) {
         return;
     }
-    VkDevice device = VK_NULL_HANDLE;
-    if (Device::globalInstance != nullptr) {
-        device = deviceState(Device::globalInstance).device;
-    }
     auto &states = programStatesStorage();
     auto iterator = states.find(program);
     if (iterator == states.end()) {
         return;
     }
     auto &state = iterator->second;
+    const VkDevice device = state.ownerDevice;
     if (device != VK_NULL_HANDLE) {
         if (state.pipelineLayout != VK_NULL_HANDLE) {
             vkDestroyPipelineLayout(device, state.pipelineLayout, nullptr);
@@ -465,16 +415,13 @@ void releasePipelineState(Pipeline *pipeline) {
     if (pipeline == nullptr) {
         return;
     }
-    VkDevice device = VK_NULL_HANDLE;
-    if (Device::globalInstance != nullptr) {
-        device = deviceState(Device::globalInstance).device;
-    }
     auto &states = pipelineStatesStorage();
     auto iterator = states.find(pipeline);
     if (iterator == states.end()) {
         return;
     }
     auto &state = iterator->second;
+    const VkDevice device = state.ownerDevice;
     if (device != VK_NULL_HANDLE) {
         for (auto &pair : state.graphicsPipelines) {
             if (pair.second != VK_NULL_HANDLE) {
@@ -502,16 +449,13 @@ void releaseBufferState(Buffer *buffer) {
     if (buffer == nullptr) {
         return;
     }
-    VkDevice device = VK_NULL_HANDLE;
-    if (Device::globalInstance != nullptr) {
-        device = deviceState(Device::globalInstance).device;
-    }
     auto &states = bufferStatesStorage();
     auto iterator = states.find(buffer);
     if (iterator == states.end()) {
         return;
     }
     auto &state = iterator->second;
+    const VkDevice device = state.ownerDevice;
     if (device != VK_NULL_HANDLE) {
         if (state.mapped != nullptr) {
             vkUnmapMemory(device, state.memory);

@@ -187,6 +187,7 @@ struct CommandBufferState {
 };
 
 struct FramebufferState {
+    VkDevice ownerDevice = VK_NULL_HANDLE;
     bool dirty = false;
 
     int viewportX = 0;
@@ -196,6 +197,7 @@ struct FramebufferState {
 };
 
 struct TextureState {
+    VkDevice ownerDevice = VK_NULL_HANDLE;
     VkImage image = VK_NULL_HANDLE;
     VkDeviceMemory memory = VK_NULL_HANDLE;
     VkImageView imageView = VK_NULL_HANDLE;
@@ -235,6 +237,7 @@ struct TextureState {
 };
 
 struct ShaderState {
+    VkDevice ownerDevice = VK_NULL_HANDLE;
     VkShaderModule shaderModule = VK_NULL_HANDLE;
     VkShaderStageFlagBits stage{};
     std::string entryPoint = "main";
@@ -292,6 +295,7 @@ struct UniformBlockReflection {
 };
 
 struct ProgramState {
+    VkDevice ownerDevice = VK_NULL_HANDLE;
     std::vector<VkPipelineShaderStageCreateInfo> shaderStages;
 
     std::vector<ShaderBinding> bindings;
@@ -406,6 +410,7 @@ struct RenderTargetSignatureHash {
 };
 
 struct PipelineState {
+    VkDevice ownerDevice = VK_NULL_HANDLE;
     std::vector<VkVertexInputBindingDescription> vertexBindings;
     std::vector<VkVertexInputAttributeDescription> vertexAttributes;
     std::vector<VkVertexInputBindingDivisorDescriptionEXT> vertexDivisors;
@@ -462,6 +467,7 @@ struct PipelineState {
 };
 
 struct BufferState {
+    VkDevice ownerDevice = VK_NULL_HANDLE;
     VkBuffer buffer = VK_NULL_HANDLE;
     VkDeviceMemory memory = VK_NULL_HANDLE;
 

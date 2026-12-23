@@ -1020,6 +1020,7 @@ class PrimitiveAccelerationStructure {
   private:
     friend class CommandBuffer;
     friend class InstanceAccelerationStructure;
+    Device *ownerDevice = nullptr;
     uint64_t accelerationStructure = 0;
     uint64_t accelerationBuffer = 0;
     uint64_t accelerationMemory = 0;
@@ -1040,6 +1041,7 @@ class InstanceAccelerationStructure {
 
   private:
     friend class CommandBuffer;
+    Device *ownerDevice = nullptr;
     uint64_t accelerationStructure = 0;
     uint64_t accelerationBuffer = 0;
     uint64_t accelerationMemory = 0;

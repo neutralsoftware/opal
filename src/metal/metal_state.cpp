@@ -377,10 +377,13 @@ std::vector<BufferBinding> parseStageBufferBindings(const std::string &source,
 void parseStageTextureBindings(
     const std::string &source, MetalProgramStage stage,
     std::unordered_map<std::string, int> &bindings,
-    std::unordered_map<int, TextureType> &bindingTypes) {
+    std::unordered_map<int, TextureType> &bindingTypes,
+    std::unordered_map<int, int> *samplerTextures = nullptr) {
     const std::regex stageStartRegex = stageStartRegexFor(stage);
     const std::regex textureRegex(
         R"(([A-Za-z_][A-Za-z0-9_:]*(?:<[^>]+>)?)\s+([A-Za-z_][A-Za-z0-9_]*)\s*\[\[texture\((\d+)\)\]\])");
+    const std::regex samplerRegex(
+        R"(sampler\s+([A-Za-z_][A-Za-z0-9_]*)Smplr\s*\[\[sampler\((\d+)\)\]\])");
 
     auto stageBegin =
         std::sregex_iterator(source.begin(), source.end(), stageStartRegex);
@@ -417,6 +420,14 @@ void parseStageTextureBindings(
                 resolvedType = TextureType::Texture2DArray;
             }
             bindingTypes[index] = resolvedType;
+        }
+        if (samplerTextures != nullptr) {
+            for (auto it = std::sregex_iterator(params.begin(), params.end(), samplerRegex);
+                 it != end; ++it) {
+                const auto texture = bindings.find((*it)[1].str());
+                if (texture != bindings.end())
+                    (*samplerTextures)[std::stoi((*it)[2].str())] = texture->second;
+            }
         }
     }
 }
@@ -717,6 +728,8 @@ void releaseProgramState(ShaderProgram *program) {
     state.bindingSize.clear();
     state.textureBindings.clear();
     state.textureTypesByBinding.clear();
+    state.vertexSamplerTextures.clear();
+    state.fragmentSamplerTextures.clear();
     state.uniformResolutionCache.clear();
     states.erase(it);
 }
@@ -1022,6 +1035,8 @@ bool parseProgramLayouts(const std::string &vertexSource,
     state.bindingSize.clear();
     state.textureBindings.clear();
     state.textureTypesByBinding.clear();
+    state.vertexSamplerTextures.clear();
+    state.fragmentSamplerTextures.clear();
     state.uniformResolutionCache.clear();
     state.computeProgram = false;
     state.computeFunction = nullptr;
@@ -1067,11 +1082,11 @@ bool parseProgramLayouts(const std::string &vertexSource,
         }
     }
     parseStageTextureBindings(vertexSource, MetalProgramStage::Vertex,
-                              state.textureBindings,
-                              state.textureTypesByBinding);
+                              state.textureBindings, state.textureTypesByBinding,
+                              &state.vertexSamplerTextures);
     parseStageTextureBindings(fragmentSource, MetalProgramStage::Fragment,
-                              state.textureBindings,
-                              state.textureTypesByBinding);
+                              state.textureBindings, state.textureTypesByBinding,
+                              &state.fragmentSamplerTextures);
     vertexBindings.insert(vertexBindings.end(), fragmentBindings.begin(),
                           fragmentBindings.end());
 
@@ -1142,6 +1157,8 @@ bool parseComputeProgramLayouts(const std::string &computeSource,
     state.bindingSize.clear();
     state.textureBindings.clear();
     state.textureTypesByBinding.clear();
+    state.vertexSamplerTextures.clear();
+    state.fragmentSamplerTextures.clear();
     state.uniformResolutionCache.clear();
     state.computeProgram = true;
     state.vertexFunction = nullptr;

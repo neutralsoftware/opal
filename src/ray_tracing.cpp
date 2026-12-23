@@ -7,6 +7,7 @@
  Copyright (c) 2026 Max Van den Eynde
 */
 
+#include <algorithm>
 #include <cstdint>
 #include <cstring>
 #include <memory>
@@ -426,7 +427,7 @@ void createAccelerationBuffer(VkDevice device, VkPhysicalDevice physicalDevice,
                               VkBuffer &buffer, VkDeviceMemory &memory) {
     VkBufferCreateInfo bufferInfo{};
     bufferInfo.sType = VK_STRUCTURE_TYPE_BUFFER_CREATE_INFO;
-    bufferInfo.size = size;
+    bufferInfo.size = std::max<VkDeviceSize>(size, 1);
     bufferInfo.usage = usage | VK_BUFFER_USAGE_SHADER_DEVICE_ADDRESS_BIT;
     VULKAN_GUARD(vkCreateBuffer(device, &bufferInfo, nullptr, &buffer),
                  "Failed to create acceleration-structure buffer");
@@ -471,10 +472,13 @@ void destroyAccelerationBuffer(VkDevice device, uint64_t bufferValue,
 } // namespace
 
 opal::PrimitiveAccelerationStructure::~PrimitiveAccelerationStructure() {
-    if (Device::globalInstance == nullptr) {
+    if (ownerDevice == nullptr) {
         return;
     }
-    auto &device = vulkan::deviceState(Device::globalInstance);
+    auto &device = vulkan::deviceState(ownerDevice);
+    if (device.device == VK_NULL_HANDLE) {
+        return;
+    }
     if (accelerationStructure != 0 &&
         device.destroyAccelerationStructure != nullptr) {
         device.destroyAccelerationStructure(
@@ -519,6 +523,7 @@ opal::PrimitiveAccelerationStructure::create(
     }
 
     auto result = std::make_shared<PrimitiveAccelerationStructure>();
+    result->ownerDevice = Device::globalInstance;
     std::vector<VkAccelerationStructureGeometryKHR> geometries;
     std::vector<uint32_t> primitiveCounts;
     geometries.reserve(positions.size());
@@ -676,14 +681,28 @@ void opal::CommandBuffer::buildPrimitiveAccelerationStructure(
         ranges.data()};
     device.buildAccelerationStructures(state.commandBuffer, 1, &buildInfo,
                                        rangePointers);
+    VkMemoryBarrier2 barrier{};
+    barrier.sType = VK_STRUCTURE_TYPE_MEMORY_BARRIER_2;
+    barrier.srcStageMask = VK_PIPELINE_STAGE_2_ACCELERATION_STRUCTURE_BUILD_BIT_KHR;
+    barrier.srcAccessMask = VK_ACCESS_2_ACCELERATION_STRUCTURE_WRITE_BIT_KHR;
+    barrier.dstStageMask = VK_PIPELINE_STAGE_2_ACCELERATION_STRUCTURE_BUILD_BIT_KHR;
+    barrier.dstAccessMask = VK_ACCESS_2_ACCELERATION_STRUCTURE_READ_BIT_KHR;
+    VkDependencyInfo dependency{};
+    dependency.sType = VK_STRUCTURE_TYPE_DEPENDENCY_INFO;
+    dependency.memoryBarrierCount = 1;
+    dependency.pMemoryBarriers = &barrier;
+    vkCmdPipelineBarrier2(state.commandBuffer, &dependency);
     blas->isBuilt = true;
 }
 
 opal::InstanceAccelerationStructure::~InstanceAccelerationStructure() {
-    if (Device::globalInstance == nullptr) {
+    if (ownerDevice == nullptr) {
         return;
     }
-    auto &device = vulkan::deviceState(Device::globalInstance);
+    auto &device = vulkan::deviceState(ownerDevice);
+    if (device.device == VK_NULL_HANDLE) {
+        return;
+    }
     if (accelerationStructure != 0 &&
         device.destroyAccelerationStructure != nullptr) {
         device.destroyAccelerationStructure(
@@ -700,12 +719,13 @@ opal::InstanceAccelerationStructure::~InstanceAccelerationStructure() {
 std::shared_ptr<opal::InstanceAccelerationStructure>
 opal::InstanceAccelerationStructure::create(
     const std::vector<opal::AccelerationStructureInstance> &instances) {
-    if (instances.empty() || Device::globalInstance == nullptr) {
+    if (Device::globalInstance == nullptr) {
         return nullptr;
     }
     auto &device = vulkan::deviceState(Device::globalInstance);
     requireRayTracing(device);
     auto result = std::make_shared<InstanceAccelerationStructure>();
+    result->ownerDevice = Device::globalInstance;
     std::vector<VkAccelerationStructureInstanceKHR> descriptors(
         instances.size());
     result->blases.reserve(instances.size());
@@ -855,6 +875,18 @@ void opal::CommandBuffer::buildInstanceAccelerationStructure(
     const VkAccelerationStructureBuildRangeInfoKHR *ranges[] = {&range};
     device.buildAccelerationStructures(state.commandBuffer, 1, &buildInfo,
                                        ranges);
+    VkMemoryBarrier2 barrier{};
+    barrier.sType = VK_STRUCTURE_TYPE_MEMORY_BARRIER_2;
+    barrier.srcStageMask = VK_PIPELINE_STAGE_2_ACCELERATION_STRUCTURE_BUILD_BIT_KHR;
+    barrier.srcAccessMask = VK_ACCESS_2_ACCELERATION_STRUCTURE_WRITE_BIT_KHR;
+    barrier.dstStageMask = VK_PIPELINE_STAGE_2_COMPUTE_SHADER_BIT |
+                           VK_PIPELINE_STAGE_2_RAY_TRACING_SHADER_BIT_KHR;
+    barrier.dstAccessMask = VK_ACCESS_2_ACCELERATION_STRUCTURE_READ_BIT_KHR;
+    VkDependencyInfo dependency{};
+    dependency.sType = VK_STRUCTURE_TYPE_DEPENDENCY_INFO;
+    dependency.memoryBarrierCount = 1;
+    dependency.pMemoryBarriers = &barrier;
+    vkCmdPipelineBarrier2(state.commandBuffer, &dependency);
     tlas->isBuilt = true;
 }
 

@@ -718,9 +718,10 @@ void bindTextures(CommandBuffer *commandBuffer,
         desiredSamplers[static_cast<size_t>(unit)] = textureState.sampler;
     }
 
-    if (pipeline->shaderProgram != nullptr) {
-        auto &programState = metal::programState(pipeline->shaderProgram.get());
-        for (const auto &binding : programState.textureTypesByBinding) {
+    const auto *programState = pipeline->shaderProgram
+        ? &metal::programState(pipeline->shaderProgram.get()) : nullptr;
+    if (programState != nullptr) {
+        for (const auto &binding : programState->textureTypesByBinding) {
             int unit = binding.first;
             if (unit < 0 || unit >= static_cast<int>(desiredTextures.size())) {
                 continue;
@@ -753,13 +754,9 @@ void bindTextures(CommandBuffer *commandBuffer,
         commandState.textureBindingsInitialized = true;
     }
 
-    constexpr size_t kMaxRenderTextureUnits = 16;
-    const size_t renderUnitCount =
-        std::min(desiredTextures.size(), kMaxRenderTextureUnits);
-
-    for (size_t unit = 0; unit < renderUnitCount; ++unit) {
+    constexpr size_t maxRenderSamplerUnits = 16;
+    for (size_t unit = 0; unit < desiredTextures.size(); ++unit) {
         MTL::Texture *desiredTexture = desiredTextures[unit];
-        MTL::SamplerState *desiredSampler = desiredSamplers[unit];
 
         if (commandState.boundVertexTextures[unit] != desiredTexture) {
             encoder->setVertexTexture(desiredTexture,
@@ -771,15 +768,28 @@ void bindTextures(CommandBuffer *commandBuffer,
                                         static_cast<NS::UInteger>(unit));
             commandState.boundFragmentTextures[unit] = desiredTexture;
         }
-        if (commandState.boundVertexSamplers[unit] != desiredSampler) {
-            encoder->setVertexSamplerState(desiredSampler,
-                                           static_cast<NS::UInteger>(unit));
-            commandState.boundVertexSamplers[unit] = desiredSampler;
+    }
+
+    const auto samplerForUnit = [&](size_t unit, const auto &samplerTextures) {
+        const auto texture = samplerTextures.find(static_cast<int>(unit));
+        if (texture == samplerTextures.end())
+            return desiredSamplers[unit];
+        if (texture->second < 0 || static_cast<size_t>(texture->second) >= desiredSamplers.size())
+            return static_cast<MTL::SamplerState *>(nullptr);
+        return desiredSamplers[static_cast<size_t>(texture->second)];
+    };
+    for (size_t unit = 0; unit < maxRenderSamplerUnits; ++unit) {
+        auto *vertexSampler = programState
+            ? samplerForUnit(unit, programState->vertexSamplerTextures) : desiredSamplers[unit];
+        auto *fragmentSampler = programState
+            ? samplerForUnit(unit, programState->fragmentSamplerTextures) : desiredSamplers[unit];
+        if (commandState.boundVertexSamplers[unit] != vertexSampler) {
+            encoder->setVertexSamplerState(vertexSampler, static_cast<NS::UInteger>(unit));
+            commandState.boundVertexSamplers[unit] = vertexSampler;
         }
-        if (commandState.boundFragmentSamplers[unit] != desiredSampler) {
-            encoder->setFragmentSamplerState(desiredSampler,
-                                             static_cast<NS::UInteger>(unit));
-            commandState.boundFragmentSamplers[unit] = desiredSampler;
+        if (commandState.boundFragmentSamplers[unit] != fragmentSampler) {
+            encoder->setFragmentSamplerState(fragmentSampler, static_cast<NS::UInteger>(unit));
+            commandState.boundFragmentSamplers[unit] = fragmentSampler;
         }
     }
 }

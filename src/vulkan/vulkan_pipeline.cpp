@@ -1262,7 +1262,9 @@ void updateDescriptors(CommandBuffer *commandBuffer, Pipeline *pipeline) {
             VkImageLayout layout =
                 binding.type == ShaderResourceType::StorageImage
                     ? VK_IMAGE_LAYOUT_GENERAL
-                    : VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL;
+                    : (textureState.aspectMask & VK_IMAGE_ASPECT_DEPTH_BIT) != 0
+                          ? VK_IMAGE_LAYOUT_DEPTH_STENCIL_READ_ONLY_OPTIMAL
+                          : VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL;
             if (usesImage) {
                 prepareImageForDescriptor(command, device, textureState,
                                           layout);

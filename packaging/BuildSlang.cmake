@@ -15,12 +15,15 @@ set(OPAL_SLANG_LINKED_LIST
     "${CMAKE_CURRENT_SOURCE_DIR}/third-party/slang/source/core/slang-internally-linked-list.h"
 )
 file(READ "${OPAL_SLANG_LINKED_LIST}" OPAL_SLANG_LINKED_LIST_CONTENT)
+set(OPAL_SLANG_LINKED_LIST_ORIGINAL "${OPAL_SLANG_LINKED_LIST_CONTENT}")
 string(REPLACE
     "using InternallyLinkedListNode = InternallyLinkedList<T>::Node;"
     "using InternallyLinkedListNode = typename InternallyLinkedList<T>::Node;"
     OPAL_SLANG_LINKED_LIST_CONTENT
     "${OPAL_SLANG_LINKED_LIST_CONTENT}"
 )
-file(WRITE "${OPAL_SLANG_LINKED_LIST}" "${OPAL_SLANG_LINKED_LIST_CONTENT}")
+if (NOT OPAL_SLANG_LINKED_LIST_CONTENT STREQUAL OPAL_SLANG_LINKED_LIST_ORIGINAL)
+    file(WRITE "${OPAL_SLANG_LINKED_LIST}" "${OPAL_SLANG_LINKED_LIST_CONTENT}")
+endif ()
 
 add_subdirectory(third-party/slang)
